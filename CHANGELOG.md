@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mkdocstrings`) and published to GitHub Pages, replacing the previous Sphinx/Read the Docs
   setup.
 - Dedicated `lint`, `tests`, and `docs` CI workflows with status badges in the README.
+- `models.assetfeed`: optional `AssetFeedData` source that returns daily mentions and a
+  sentiment index per symbol from the AssetFeed API as a pandas DataFrame (requires your own
+  AssetFeed API key; no new dependencies).
 
 ### Changed
 
