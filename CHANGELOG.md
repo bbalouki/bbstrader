@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional `examples/news_coverage.py` shows how to distinguish neutral sentiment from
+  missing news when scoring grouped AlphAI headlines with the local NLP model.
+
 - Institutional-grade repository scaffolding: issue templates, pull request template,
   `CODEOWNERS`, `dependabot.yml`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`.
 - Python documentation is now built with [MkDocs](https://www.mkdocs.org/) (Material theme +
