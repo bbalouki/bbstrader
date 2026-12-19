@@ -1,8 +1,8 @@
 """Show which tickers have a measurable headline sentiment score.
 
-With bbstrader[nlp] installed, set ALPHAI_API_KEY in the environment and run
+With bbstrader[nlp,viz] installed, set ALPHAI_API_KEY in the environment and run
 `python examples/news_coverage.py NVDA AMD`. The first run of SentimentAnalyzer
-may download NLP resources. One request per ticker, up to 20 grouped stories
+may download NLP resources. At most one request per ticker, up to 20 grouped stories
 published in the last 24 hours. Counts refer to this sample only.
 
 The local NLP model scores headlines. AlphAI supplies the grouping. A headline
@@ -13,7 +13,6 @@ client actually received, and when.
 
 import argparse
 import json
-import math
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -51,8 +50,10 @@ def _headlines(ticker: str, key: str, end: datetime) -> tuple[int, list[str]]:
     for item in items:
         story_id = item["story_id"]
         title = item["original"]["title"]
-        if not story_id or not isinstance(title, str) or not title.strip():
-            raise ValueError("Missing story ID or headline")
+        if not isinstance(story_id, str) or not story_id.strip():
+            raise ValueError("Missing story ID")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("Missing headline")
         stories.setdefault(story_id, title)
     return 200, list(stories.values())
 
@@ -64,12 +65,13 @@ def news_coverage(
     key = os.getenv("ALPHAI_API_KEY", "").strip()
     if not key:
         raise ValueError("Set ALPHAI_API_KEY to your own API key")
+    symbols = dict.fromkeys(t.strip().upper() for t in tickers)
+    if "" in symbols:
+        raise ValueError("Ticker cannot be blank")
     end = datetime.now(UTC)
     rows = []
     stopped = False
-    for ticker in dict.fromkeys(t.strip().upper() for t in tickers):
-        if not ticker:
-            raise ValueError("Ticker cannot be blank")
+    for ticker in symbols:
         row = dict(ticker=ticker, n_stories=None, sentiment=None, status="skipped")
         rows.append(row)
         if stopped:
@@ -89,7 +91,7 @@ def news_coverage(
             continue
         try:
             value = score(titles)
-            if not math.isfinite(value):
+            if isinstance(value, bool) or not -1 <= value <= 1:
                 raise ValueError("Invalid score")
         except (ValueError, TypeError, LookupError, RuntimeError, OSError):
             row["status"] = "score_error"
