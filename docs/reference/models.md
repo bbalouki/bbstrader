@@ -29,6 +29,25 @@ print(df.tail())
 without a sentiment value stay as `NaN`. Errors (missing or rejected key, no data for the
 symbol, network problems) raise `AssetFeedError`; invalid arguments raise `ValueError`.
 
+## Headline sentiment and sample size
+
+With `bbstrader[nlp,viz]` installed, set `ALPHAI_API_KEY` in your environment to your own
+AlphAI key. From the repository root, run `python examples/news_coverage.py NVDA AMD`.
+The first run may download NLP resources.
+
+The example requests one page of up to 20 grouped stories per ticker for the last 24 hours.
+`SentimentAnalyzer.analyze_sentiment` averages the local VADER scores of their headlines.
+A headline can cover several companies. The score describes the sample as a whole.
+
+| Status | Story count | Sentiment |
+| --- | --- | --- |
+| `ok` | 1–20 | Mean score, including zero |
+| `no_news` | 0 | Missing |
+| `score_error` | Known | Missing |
+| `fetch_error`, `http_*` or `skipped` | Missing | Missing |
+
+HTTP 401, 403 or 429 stops further requests. Remaining tickers get `skipped`.
+
 ::: bbstrader.models
     options:
       show_submodules: true

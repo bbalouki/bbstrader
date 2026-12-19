@@ -103,9 +103,10 @@ bbstrader is modular, with each component laser-focused.
 ```Python
 # Inside the examples/
 from strategies import test_strategy
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     # Run backtesting for Stock Index Short Term Buy Only Strategy
-    test_strategy(strategy='sistbo')
+    test_strategy(strategy="sistbo")
 ```
 
 #### Research & realism toolkit (btengine)
@@ -249,10 +250,12 @@ import MetaTrader5 as mt5
 from bbstrader.api import Mt5Handlers
 from bbstrader.api.client import MetaTraderClient
 
+
 # 1. Inherit from the C++ MetaTraderClient in Python
 class MyStrategyClient(MetaTraderClient):
     def __init__(self, handlers):
         super().__init__(handlers)
+
 
 # 2. Instantiate your client
 strategy = MyStrategyClient(Mt5Handlers)
@@ -273,15 +276,15 @@ The `Account` class provides a high-level, safe interface to live MT5 account da
 from bbstrader.metatrader import Account
 
 with Account() as acc:
-    print(acc)                  # Account #12345 on MyBroker | Balance: 10000.0 USD
-    print(repr(acc))            # Account(number=12345, server='MyBroker', balance=10000.0)
+    print(acc)  # Account #12345 on MyBroker | Balance: 10000.0 USD
+    print(repr(acc))  # Account(number=12345, server='MyBroker', balance=10000.0)
     rates = acc.get_currency_rates("EURUSD")
 ```
 
 **`refresh()`**, reload live account data mid-session without creating a new object:
 
 ```python
-acc.refresh()   # re-fetches balance, equity, margin from the terminal
+acc.refresh()  # re-fetches balance, equity, margin from the terminal
 print(acc.balance)
 ```
 
@@ -291,6 +294,7 @@ print(acc.balance)
 
 ```python
 from bbstrader.metatrader.utils import retry_on_disconnect
+
 
 @retry_on_disconnect(max_retries=3, delay=1.0)
 def fetch_tick(symbol):
