@@ -3,7 +3,7 @@ Overview
 ========
 
 An optional data source that returns daily mention counts and a sentiment index for an
-asset from the `AssetFeed <https://assetfeed.com/market-data/api>`_ API as a pandas
+asset from the `AssetFeed <https://assetfeed.com/market-data/api?utm_source=github&utm_medium=pr&utm_campaign=integrations&utm_content=bbstrader>`_ API as a pandas
 ``DataFrame``. The numbers can be used next to the text-based models in
 ``bbstrader.models.nlp``, for example as a feature in a strategy or a research notebook.
 
@@ -16,7 +16,7 @@ Example
 
 >>> from bbstrader.models.assetfeed import AssetFeedData
 >>> data = AssetFeedData()  # reads ASSETFEED_API_KEY
->>> df = data.get_daily("AAPL", asset_class="stock", days=30)
+>>> df = data.get_daily("AAPL", asset_class="stock")
 >>> df.columns.tolist()
 ['date', 'mentions', 'sentiment']
 
@@ -24,12 +24,14 @@ Notes
 =====
 
 ``sentiment`` is the AssetFeed Sentiment Index on a 0-100 scale. Days without an index
-value are kept as missing values (``NaN``) and are not filled. How many days of history
-are available depends on the plan attached to the API key.
+value are kept as missing values (``NaN``) and are not filled. By default 7 days are
+requested. A longer window works only if your key covers it. The data can be delayed, so
+the newest row may be the day before yesterday. An answer is reused for a few hours.
 """
 
 import json
 import os
+import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -42,6 +44,7 @@ __all__ = [
     "AssetFeedError",
     "ASSET_CLASSES",
     "ALLOWED_DAYS",
+    "CACHE_SECONDS",
 ]
 
 API_URL = "https://api.assetfeed.com/api/v2/get_chart_data"
@@ -52,6 +55,9 @@ ASSET_CLASSES = ("stock", "etf", "forex", "commodity", "crypto")
 
 #: Window lengths (in days) accepted by the API.
 ALLOWED_DAYS = (3, 7, 14, 30, 90, 180, 365)
+
+#: How long an :class:`AssetFeedData` object reuses an answer for the same query.
+CACHE_SECONDS = 6 * 60 * 60
 
 # Plural spellings that are accepted for convenience and mapped to the API values.
 _CLASS_ALIASES = {"stocks": "stock", "etfs": "etf", "commodities": "commodity"}
@@ -92,14 +98,16 @@ class AssetFeedData(object):
             raise ValueError("timeout must be a positive number of seconds.")
         self._api_key = key
         self.timeout = timeout
+        self._cache: dict[tuple[str, str, int], tuple[float, pd.DataFrame]] = {}
 
     def get_daily(
-        self, symbol: str, asset_class: str = "stock", days: int = 30
+        self, symbol: str, asset_class: str = "stock", days: int = 7
     ) -> pd.DataFrame:
         """Return daily mentions and sentiment for one asset.
 
         Two requests are made (``mentions`` and ``index``) and the results are joined
-        on the date.
+        on the date. The same query on the same object is answered from memory for
+        :data:`CACHE_SECONDS`.
 
         Args:
             symbol: Asset identifier as used by AssetFeed: a ticker for stocks and
@@ -109,7 +117,7 @@ class AssetFeedData(object):
                 or ``"crypto"`` (case-insensitive; ``"stocks"`` and ``"commodities"``
                 are also accepted).
             days: Number of days of history. One of 3, 7, 14, 30, 90, 180 or 365.
-                The longest window available depends on your plan.
+                Defaults to 7; a longer window works only if your key covers it.
 
         Returns:
             A DataFrame with the columns ``date`` (datetime64, one row per UTC day,
@@ -124,6 +132,11 @@ class AssetFeedData(object):
         symbol = self._check_symbol(symbol)
         asset_class = self._check_asset_class(asset_class)
         days = self._check_days(days)
+
+        query = (symbol, asset_class, days)
+        cached = self._cache.get(query)
+        if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+            return cached[1].copy()
 
         mentions = self._fetch_series(symbol, asset_class, "mentions", days)
         index = self._fetch_series(symbol, asset_class, "index", days)
@@ -140,7 +153,8 @@ class AssetFeedData(object):
             raise AssetFeedError(
                 f"AssetFeed returned values that could not be read for {symbol!r}."
             ) from exc
-        return frame
+        self._cache[query] = (time.monotonic(), frame)
+        return frame.copy()
 
     @staticmethod
     def _check_symbol(symbol: str) -> str:

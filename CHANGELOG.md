@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read the Docs is no longer used for Python API documentation; see
   <https://bbalouki.github.io/bbstrader/> instead.
 
+### Fixed
+
+- `models.assetfeed`: `get_daily()` now asks for 7 days by default, the longest window every
+  AssetFeed key covers, and reuses an answer for six hours.
+
 ## [2.3.0]
 
 ### Added

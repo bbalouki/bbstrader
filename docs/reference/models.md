@@ -9,17 +9,19 @@ optimization.
 symbol, the number of posts that mention an asset each day and the AssetFeed Sentiment Index
 (0-100) as a pandas `DataFrame` with the columns `date`, `mentions` and `sentiment`. It covers
 stocks, ETFs, forex, commodities and crypto, and can be used next to the text-based models in
-`bbstrader.models.nlp`.
+`bbstrader.models.nlp`. See the [AssetFeed API page](https://assetfeed.com/market-data/api?utm_source=github&utm_medium=pr&utm_campaign=integrations&utm_content=bbstrader).
 
 It needs your own AssetFeed API key, passed as `api_key` or set in the `ASSETFEED_API_KEY`
-environment variable. No extra packages are required. The number of days of history you can
-request depends on your plan.
+environment variable. No extra packages are required. By default 7 days are requested; a
+longer window works only if your key covers it. The data can be delayed, so the newest row may
+be the day before yesterday. The same query on one `AssetFeedData` object is answered from
+memory for six hours.
 
 ```python
 from bbstrader.models.assetfeed import AssetFeedData
 
 data = AssetFeedData()  # reads ASSETFEED_API_KEY
-df = data.get_daily("AAPL", asset_class="stock", days=30)
+df = data.get_daily("AAPL", asset_class="stock")
 print(df.tail())
 ```
 
