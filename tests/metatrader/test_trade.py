@@ -2,7 +2,7 @@ import pandas as pd
 import pytest
 from unittest.mock import MagicMock, patch
 
-from bbstrader.metatrader.trade import Trade, EXPERT_ID
+from bbstrader.metatrader.trade import EXPERT_ID, Mt5, Trade
 
 
 @pytest.fixture
@@ -161,6 +161,9 @@ def test_set_break_even(
         price_open=1.1,
         type=0,  # Buy
     )
+    mock_mt5_client_trade.symbol_info_tick.return_value = MagicMock(
+        bid=1.1005, ask=1.1007
+    )
 
     with patch.object(
         trade, "break_even_request", return_value=True
@@ -287,3 +290,125 @@ def test_open_position_pending(
             result = trade.open_position(action="BLMT", price=1.0)
             assert result is True
             mock_mt5_client_trade.order_send.assert_called()
+
+
+@pytest.fixture
+def trade_with_retcodes(mock_account_trade, mock_risk_management):
+    """Build a `Trade` whose client answers each order with the next return code."""
+    with patch("bbstrader.metatrader.trade.client") as mock_client:
+
+        def build(*retcodes):
+            mock_client.order_send.side_effect = [
+                MagicMock(retcode=retcode, order=1, volume=0.1) for retcode in retcodes
+            ]
+            return Trade("EURUSD"), mock_client.order_send
+
+        yield build
+
+
+def send_order(trade):
+    return trade.request_result(1.1, {"volume": 0.1}, "BLMT")
+
+
+def close_ticket(trade):
+    return trade.close_request({"position": 1, "price": 1.1}, "position")
+
+
+@pytest.mark.parametrize("send", [send_order, close_ticket])
+def test_first_lost_connection_is_retried(trade_with_retcodes, send):
+    trade, order_send = trade_with_retcodes(
+        Mt5.TRADE_RETCODE_CONNECTION, Mt5.TRADE_RETCODE_DONE
+    )
+
+    assert send(trade) is True
+    assert order_send.call_count == 2
+
+
+@pytest.mark.parametrize("send", [send_order, close_ticket])
+def test_lost_connection_gives_up_after_five_retries(trade_with_retcodes, send):
+    trade, order_send = trade_with_retcodes(*[Mt5.TRADE_RETCODE_CONNECTION] * 10)
+
+    assert send(trade) is False
+    assert order_send.call_count == 6
+
+
+def test_timed_out_order_is_never_resent(trade_with_retcodes):
+    trade, order_send = trade_with_retcodes(*[Mt5.TRADE_RETCODE_TIMEOUT] * 10)
+
+    assert send_order(trade) is False
+    assert send_order(trade) is False
+    assert order_send.call_count == 2
+
+
+def test_retry_stops_when_a_resent_order_times_out(trade_with_retcodes):
+    trade, order_send = trade_with_retcodes(
+        Mt5.TRADE_RETCODE_CONNECTION,
+        Mt5.TRADE_RETCODE_TIMEOUT,
+        Mt5.TRADE_RETCODE_DONE,
+    )
+
+    assert send_order(trade) is False
+    assert order_send.call_count == 2
+
+
+def test_rejected_order_is_not_resent(trade_with_retcodes):
+    trade, order_send = trade_with_retcodes(Mt5.TRADE_RETCODE_NO_MONEY)
+
+    assert send_order(trade) is False
+    assert order_send.call_count == 1
+    assert trade.retcodes == [Mt5.TRADE_RETCODE_NO_MONEY]
+
+
+def test_unsupported_filling_mode_falls_back_to_another(trade_with_retcodes):
+    trade, order_send = trade_with_retcodes(
+        Mt5.TRADE_RETCODE_INVALID_FILL,
+        Mt5.TRADE_RETCODE_INVALID_FILL,
+        Mt5.TRADE_RETCODE_DONE,
+    )
+
+    assert send_order(trade) is True
+    assert order_send.call_count == 3
+
+
+@pytest.mark.parametrize(("action", "price"), [("BMKT", 1.1002), ("SMKT", 1.1)])
+def test_market_order_uses_the_side_it_is_filled_at(
+    mock_account_trade, mock_risk_management, mock_mt5_client_trade, action, price
+):
+    trade = Trade("EURUSD")
+
+    with patch.object(trade, "check", return_value=True):
+        trade.open_position(action=action)
+
+    assert mock_mt5_client_trade.order_send.call_args.args[0]["price"] == price
+
+
+@pytest.mark.parametrize(
+    ("type", "level", "expected"),
+    [(0, 1.1001, False), (0, 1.0999, True), (1, 1.1001, False), (1, 1.1003, True)],
+)
+def test_break_even_waits_for_the_price_the_position_closes_at(
+    mock_account_trade,
+    mock_risk_management,
+    mock_mt5_client_trade,
+    type,
+    level,
+    expected,
+):
+    trade = Trade("EURUSD")
+    position = MagicMock(profit=100.0, price_open=1.1, type=type)
+
+    with patch.object(trade, "break_even_request", return_value=True):
+        assert trade.set_break_even(position, 10, level=level) is expected
+
+
+def test_order_that_times_out_with_a_new_filling_mode_is_not_resent(
+    trade_with_retcodes,
+):
+    trade, order_send = trade_with_retcodes(
+        Mt5.TRADE_RETCODE_INVALID_FILL,
+        Mt5.TRADE_RETCODE_TIMEOUT,
+        Mt5.TRADE_RETCODE_DONE,
+    )
+
+    assert send_order(trade) is False
+    assert order_send.call_count == 2

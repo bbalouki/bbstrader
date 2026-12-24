@@ -295,9 +295,9 @@ class LiveStrategy(BaseStrategy):
 
         if price is not None:
             if position == 0:  # Long exit check
-                return self.calculate_pct_change(ask, price) >= th
+                return self.calculate_pct_change(bid, price) >= th
             elif position == 1:  # Short exit check
-                return self.calculate_pct_change(bid, price) <= -th
+                return self.calculate_pct_change(ask, price) <= -th
         return False
 
     def send_trade_report(self, perf_analyzer: Callable, **kwargs: Any) -> None:

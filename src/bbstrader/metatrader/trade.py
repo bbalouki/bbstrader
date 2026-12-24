@@ -500,7 +500,7 @@ class Trade:
 
         req_price = None
         if "MKT" in action:
-            req_price = tick.bid if is_buy else tick.ask
+            req_price = tick.ask if is_buy else tick.bid
         else:
             if price is None:
                 raise ValueError(f"Price is required for pending order: {action}")
@@ -633,26 +633,25 @@ class Trade:
                 for fill in FILLING_TYPE:
                     request["type_filling"] = fill
                     result = client.order_send(request)
-                    if result and result.retcode == Mt5.TRADE_RETCODE_DONE:
+                    if (
+                        result is None
+                        or result.retcode != Mt5.TRADE_RETCODE_INVALID_FILL
+                    ):
                         break
             elif result and result.retcode == Mt5.TRADE_RETCODE_INVALID_VOLUME:  # 10014
                 new_volume = int(request["volume"])
                 if new_volume >= 1:
-                    request["volume"] = new_volume
+                    request["volume"] = float(new_volume)
                     result = client.order_send(request)
-            elif result and result.retcode not in self._retcodes:
-                self._retcodes.append(result.retcode)
-                msg = trade_retcode_message(result.retcode) if result else "N/A"
-                retcode = result.retcode if result else None
-                LOGGER.error(
-                    f"Trade Order Request, RETCODE={retcode}: {msg}{addtionnal}"
-                )
-            elif result and result.retcode in [
-                Mt5.TRADE_RETCODE_CONNECTION,
-                Mt5.TRADE_RETCODE_TIMEOUT,
-            ]:
+            elif result.retcode == Mt5.TRADE_RETCODE_CONNECTION:
+                # Only a lost connection is safe to resend: after a timeout the server
+                # may already have filled the order, and a retry could open it twice.
                 tries = 0
-                while result and result.retcode != Mt5.TRADE_RETCODE_DONE and tries < 5:
+                while (
+                    result
+                    and result.retcode == Mt5.TRADE_RETCODE_CONNECTION
+                    and tries < 5
+                ):
                     try:
                         client.order_check(request)
                         result = client.order_send(request)
@@ -660,9 +659,13 @@ class Trade:
                         msg = trade_retcode_message(result.retcode) if result else "N/A"
                         LOGGER.error(f"Trade Order Request, {msg}{addtionnal}, {e}")
                         return False
-                    if result and result.retcode == Mt5.TRADE_RETCODE_DONE:
-                        break
                     tries += 1
+            elif result.retcode not in self._retcodes:
+                self._retcodes.append(result.retcode)
+                msg = trade_retcode_message(result.retcode)
+                LOGGER.error(
+                    f"Trade Order Request, RETCODE={result.retcode}: {msg}{addtionnal}"
+                )
         # Print the result
         if result and result.retcode == Mt5.TRADE_RETCODE_DONE:
             msg = trade_retcode_message(result.retcode)
@@ -1046,7 +1049,8 @@ class Trade:
             )
         be_level = calc_be_level if level is None else level
         tick = client.symbol_info_tick(self.symbol)
-        send_request = (tick.ask > be_level) if is_buy else (tick.bid < be_level)
+        # A buy is closed at the bid and a sell at the ask.
+        send_request = (tick.bid > be_level) if is_buy else (tick.ask < be_level)
 
         if send_request:
             request = {
@@ -1189,9 +1193,15 @@ class Trade:
                 for fill in FILLING_TYPE:
                     request["type_filling"] = fill
                     result = client.order_send(request)
-                    if result and result.retcode == Mt5.TRADE_RETCODE_DONE:
+                    if (
+                        result is None
+                        or result.retcode != Mt5.TRADE_RETCODE_INVALID_FILL
+                    ):
                         break
-            elif result and result.retcode not in self._retcodes:
+            elif (
+                result.retcode != Mt5.TRADE_RETCODE_CONNECTION
+                and result.retcode not in self._retcodes
+            ):
                 self._retcodes.append(result.retcode)
                 msg = trade_retcode_message(result.retcode)
                 LOGGER.error(
