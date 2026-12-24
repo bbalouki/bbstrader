@@ -7,6 +7,10 @@ on:
   pull_request:
     branches:
       - main
+  schedule:
+    # Dependencies are installed unpinned, so a weekly run catches upstream breakage.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 concurrency:
   group: tests-${{ github.workflow }}-${{ github.ref }}
@@ -19,8 +23,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ["3.12", "3.13"]
+        include:
+          - { os: ubuntu-latest, python-version: "3.12" }
+          - { os: ubuntu-latest, python-version: "3.13" }
+          - { os: ubuntu-latest, python-version: "3.14" }
+          - { os: windows-latest, python-version: "3.12" }
+          - { os: windows-latest, python-version: "3.14" }
+          - { os: macos-latest, python-version: "3.14" }
 
     steps:
       - name: Checkout source
@@ -42,12 +51,7 @@ jobs:
       - name: Install bbstrader (with extras)
         shell: bash
         run: |
-          if [ "${{ runner.os }}" == "Windows" ]; then
-            pip install -e ".[all]"
-          else
-            # "all" pulls in "mt5", which has no Linux/macOS wheel.
-            pip install -e ".[nlp,social,viz,catalog]"
-          fi
+          pip install -e ".[all]"
           pip install pytest pytest-mock
 
       - name: Download spaCy model

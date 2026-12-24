@@ -8,6 +8,7 @@ By participating in this project you agree to abide by the [Code of Conduct](COD
 
 ## Table of Contents
 
+- [Project status](#project-status)
 - [Ways to contribute](#ways-to-contribute)
 - [Project layout](#project-layout)
 - [Development setup](#development-setup)
@@ -20,6 +21,12 @@ By participating in this project you agree to abide by the [Code of Conduct](COD
 - [Versioning](#versioning)
 - [Reporting bugs and requesting features](#reporting-bugs-and-requesting-features)
 - [Security issues](#security-issues)
+
+## Project status
+
+`bbstrader` is in maintenance mode. The maintainer fixes bugs and reviews pull requests, but does
+not develop new features. If you need a feature, open an issue to agree on the approach, then
+submit the pull request yourself.
 
 ## Ways to contribute
 
@@ -54,15 +61,14 @@ management, but plain `pip` works too.
 git clone https://github.com/bbalouki/bbstrader.git
 cd bbstrader
 
-# Using uv (recommended) - add --extra mt5 on Windows, since several tests
-# import the MetaTrader5 package unconditionally.
+# Using uv (recommended). The `all` extra installs MetaTrader5 on Windows only.
 uv sync --group dev --group docs --extra all
 source .venv/bin/activate   # or .venv\Scripts\activate on Windows
 
 # ...or with pip
 python -m venv .venv
 source .venv/bin/activate
-pip install -e ".[all]"          # add ".[all,mt5]" on Windows
+pip install -e ".[all]"
 pip install pytest pytest-mock ruff mypy mkdocs-material "mkdocstrings[python]"
 ```
 
@@ -107,7 +113,8 @@ C++ (from the CMake build directory configured with `BBSTRADER_BUILD_TESTS=ON`):
 ctest --test-dir build --output-on-failure
 ```
 
-Please add tests for any new behavior or bug fix. Follow the existing structure under
+Every bug fix needs a regression test that fails without the fix, and new behavior needs tests
+too. This matters most in `metatrader` and `trading`, where a mistake can cost real money. Follow the existing structure under
 `tests/<module>/` for Python and `tests/cpp/` for C++.
 
 ## Linting and formatting
@@ -117,12 +124,11 @@ Python:
 ```bash
 ruff format .
 ruff check .
-mypy   # advisory: see note below
+mypy   # must not report new errors: see note below
 ```
 
-`mypy` runs in CI as an informational (non-blocking) step while the codebase's type coverage is
-being improved incrementally; please still try not to introduce new, obviously-wrong type errors
-in code you touch.
+The codebase still has known `mypy` errors, so CI compares the total with a limit (`MAX_ERRORS` in
+`.github/workflows/lint.yml`) and fails when a change adds more. If you fix some, lower the limit.
 
 C++:
 

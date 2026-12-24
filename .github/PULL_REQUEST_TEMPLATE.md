@@ -20,7 +20,7 @@ Closes #<!-- issue number, if applicable -->
 
 - [ ] I have read [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [ ] My code follows the project's style guidelines (`ruff format`, `ruff check`, `clang-format` where applicable).
-- [ ] I have added tests that prove my fix is effective or that my feature works.
+- [ ] I have added tests that prove my feature works or, for a bug fix, a regression test that fails without it.
 - [ ] New and existing unit tests pass locally (`pytest`) / (`ctest`) for C++ changes.
 - [ ] I have updated the documentation (docstrings, `docs/`, `README.md`) where relevant.
 - [ ] I have added an entry to [CHANGELOG.md](../CHANGELOG.md) under `Unreleased`.
