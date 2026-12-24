@@ -236,10 +236,10 @@ def test_invalid_timeout_raises():
 @pytest.mark.parametrize(
     "code, expected",
     [
-        (401, "rejected the API key"),
-        (403, "denied access"),
+        (401, "the API key was not accepted"),
+        (403, "cannot use the data"),
         (422, "no mentions data"),
-        (429, "request limit"),
+        (429, "too many requests"),
         (500, "HTTP 500"),
     ],
 )
@@ -254,15 +254,37 @@ def test_http_errors_are_explained(mocker, client, code, expected):
     assert KEY not in str(info.value)
 
 
-def test_http_error_includes_message_from_body(mocker, client):
-    body = {"success": False, "error": {"code": "forbidden", "message": "Plan limit"}}
+@pytest.mark.parametrize(
+    "code, error_code, days, expected",
+    [
+        (403, "tier_restricted", 30, "does not include 30 days.*Use days=7"),
+        (403, "tier_restricted", 7, "does not include this data"),
+        (429, "credits_exhausted", 7, "no requests left.*after 2026-12-20"),
+        (429, "insufficient_credits", 7, "no requests left"),
+        (429, "member_limit_reached", 7, "no requests left"),
+        (402, "insufficient_credits", 7, "no requests left"),
+        (429, "rate_limited", 7, "too many requests in a short time"),
+    ],
+)
+def test_refusals_say_what_to_do(mocker, client, code, error_code, days, expected):
+    body = {
+        "success": False,
+        "error": {
+            "code": error_code,
+            "message": "SERVER WORDING",
+            "resets_at": "2026-12-20T00:00:00Z",
+        },
+    }
     fake = _fake_urlopen(
-        {"mentions": _http_error(403, body), "index": _http_error(403)}
+        {"mentions": _http_error(code, body), "index": _http_error(code, body)}
     )
     mocker.patch(URLOPEN, fake)
 
-    with pytest.raises(AssetFeedError, match="Plan limit"):
-        client.get_daily("AAPL", days=365)
+    with pytest.raises(AssetFeedError, match=expected) as info:
+        client.get_daily("AAPL", days=days)
+
+    assert info.value.status_code == code
+    assert "SERVER WORDING" not in str(info.value)
 
 
 @pytest.mark.parametrize(

@@ -15,7 +15,9 @@ It needs your own AssetFeed API key, passed as `api_key` or set in the `ASSETFEE
 environment variable. No extra packages are required. By default 7 days are requested; a
 longer window works only if your key covers it. The data can be delayed, so the newest row may
 be the day before yesterday. The same query on one `AssetFeedData` object is answered from
-memory for six hours.
+memory for six hours. A refused request raises `AssetFeedError` with a message that says what
+happened and what to do, for example that the key does not include that many days or has no
+requests left for now.
 
 ```python
 from bbstrader.models.assetfeed import AssetFeedData

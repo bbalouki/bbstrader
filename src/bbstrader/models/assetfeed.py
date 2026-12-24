@@ -56,6 +56,16 @@ ASSET_CLASSES = ("stock", "etf", "forex", "commodity", "crypto")
 #: Window lengths (in days) accepted by the API.
 ALLOWED_DAYS = (3, 7, 14, 30, 90, 180, 365)
 
+#: Window asked for when ``days`` is not given.
+DEFAULT_DAYS = 7
+
+# Error codes that mean the key has no requests left.
+_NO_REQUESTS_LEFT = (
+    "credits_exhausted",
+    "insufficient_credits",
+    "member_limit_reached",
+)
+
 #: How long an :class:`AssetFeedData` object reuses an answer for the same query.
 CACHE_SECONDS = 6 * 60 * 60
 
@@ -101,7 +111,7 @@ class AssetFeedData(object):
         self._cache: dict[tuple[str, str, int], tuple[float, pd.DataFrame]] = {}
 
     def get_daily(
-        self, symbol: str, asset_class: str = "stock", days: int = 7
+        self, symbol: str, asset_class: str = "stock", days: int = DEFAULT_DAYS
     ) -> pd.DataFrame:
         """Return daily mentions and sentiment for one asset.
 
@@ -233,7 +243,7 @@ class AssetFeedData(object):
                 body = response.read()
         except HTTPError as exc:
             raise AssetFeedError(
-                self._http_error_message(exc, symbol, kind), exc.code
+                self._http_error_message(exc, symbol, kind, params["days"]), exc.code
             ) from None
         except URLError as exc:
             raise AssetFeedError(f"Could not reach AssetFeed: {exc.reason}") from exc
@@ -265,29 +275,54 @@ class AssetFeedData(object):
         return str(error or payload.get("message") or "")
 
     @classmethod
-    def _http_error_message(cls, exc: HTTPError, symbol: str, kind: str) -> str:
+    def _http_error_message(
+        cls, exc: HTTPError, symbol: str, kind: str, days: int
+    ) -> str:
+        """Say what happened and what to do, for the given failed response."""
         try:
             raw = exc.read().decode("utf-8", errors="replace")
         except Exception:
             raw = ""
         try:
-            detail = cls._detail(json.loads(raw))
+            payload = json.loads(raw)
+            detail = cls._detail(payload)
         except ValueError:
-            detail = raw.strip()[:200]
-        suffix = f": {detail}" if detail else ""
+            payload, detail = None, raw.strip()[:200]
+        error = payload.get("error") if isinstance(payload, dict) else None
+        error = error if isinstance(error, dict) else {}
+        code = error.get("code")
 
         if exc.code == 401:
             return (
-                "AssetFeed rejected the API key (HTTP 401). Check the key passed as "
-                f"api_key or set in {API_KEY_ENV}."
+                "AssetFeed: the API key was not accepted (HTTP 401). Check the key "
+                f"passed as api_key or set in {API_KEY_ENV}."
             )
+        if exc.code == 403 and code == "tier_restricted":
+            if days > DEFAULT_DAYS:
+                return (
+                    f"AssetFeed: this key does not include {days} days (HTTP 403). "
+                    f"Use days={DEFAULT_DAYS} or fewer."
+                )
+            return "AssetFeed: this key does not include this data (HTTP 403)."
         if exc.code == 403:
             return (
-                f"AssetFeed denied access (HTTP 403){suffix}. The key may not cover "
-                "this asset class or history length."
+                "AssetFeed: this account cannot use the data right now (HTTP 403). "
+                "Check the account at assetfeed.com."
             )
+        if exc.code == 402 or (exc.code == 429 and code in _NO_REQUESTS_LEFT):
+            resets_at = str(error.get("resets_at") or "")[:10]
+            when = f" after {resets_at}" if resets_at else " later"
+            return (
+                f"AssetFeed: this key has no requests left for now (HTTP {exc.code}). "
+                f"Try again{when}."
+            )
+        if exc.code == 429:
+            return (
+                "AssetFeed: too many requests in a short time (HTTP 429). "
+                "Wait and try again."
+            )
+
+        suffix = f": {detail}" if detail else ""
         if exc.code == 422:
             return f"AssetFeed has no {kind} data for {symbol!r} (HTTP 422){suffix}."
-        if exc.code == 429:
-            return f"AssetFeed request limit reached (HTTP 429){suffix}."
         return f"AssetFeed request failed (HTTP {exc.code}){suffix}."
