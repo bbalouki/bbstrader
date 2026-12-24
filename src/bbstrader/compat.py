@@ -1,28 +1,316 @@
+import importlib.util
 import platform
 import sys
-from typing import Any
+from collections.abc import Callable
+from types import MappingProxyType, ModuleType
+from typing import Any, NoReturn
+
+UNAVAILABLE_MESSAGE = (
+    "MetaTrader5 is not available, so `{name}` cannot be used. Live trading needs "
+    "Windows with the MetaTrader 5 terminal and `pip install bbstrader[mt5]`."
+)
+
+# Real values, so that code reading constants at import time behaves the same on every
+# platform.
+MT5_CONSTANTS = MappingProxyType(
+    {
+        "TIMEFRAME_M1": 1,
+        "TIMEFRAME_M2": 2,
+        "TIMEFRAME_M3": 3,
+        "TIMEFRAME_M4": 4,
+        "TIMEFRAME_M5": 5,
+        "TIMEFRAME_M6": 6,
+        "TIMEFRAME_M10": 10,
+        "TIMEFRAME_M12": 12,
+        "TIMEFRAME_M15": 15,
+        "TIMEFRAME_M20": 20,
+        "TIMEFRAME_M30": 30,
+        "TIMEFRAME_H1": 16385,
+        "TIMEFRAME_H2": 16386,
+        "TIMEFRAME_H4": 16388,
+        "TIMEFRAME_H3": 16387,
+        "TIMEFRAME_H6": 16390,
+        "TIMEFRAME_H8": 16392,
+        "TIMEFRAME_H12": 16396,
+        "TIMEFRAME_D1": 16408,
+        "TIMEFRAME_W1": 32769,
+        "TIMEFRAME_MN1": 49153,
+        "COPY_TICKS_ALL": -1,
+        "COPY_TICKS_INFO": 1,
+        "COPY_TICKS_TRADE": 2,
+        "TICK_FLAG_BID": 2,
+        "TICK_FLAG_ASK": 4,
+        "TICK_FLAG_LAST": 8,
+        "TICK_FLAG_VOLUME": 16,
+        "TICK_FLAG_BUY": 32,
+        "TICK_FLAG_SELL": 64,
+        "POSITION_TYPE_BUY": 0,
+        "POSITION_TYPE_SELL": 1,
+        "POSITION_REASON_CLIENT": 0,
+        "POSITION_REASON_MOBILE": 1,
+        "POSITION_REASON_WEB": 2,
+        "POSITION_REASON_EXPERT": 3,
+        "ORDER_TYPE_BUY": 0,
+        "ORDER_TYPE_SELL": 1,
+        "ORDER_TYPE_BUY_LIMIT": 2,
+        "ORDER_TYPE_SELL_LIMIT": 3,
+        "ORDER_TYPE_BUY_STOP": 4,
+        "ORDER_TYPE_SELL_STOP": 5,
+        "ORDER_TYPE_BUY_STOP_LIMIT": 6,
+        "ORDER_TYPE_SELL_STOP_LIMIT": 7,
+        "ORDER_TYPE_CLOSE_BY": 8,
+        "ORDER_STATE_STARTED": 0,
+        "ORDER_STATE_PLACED": 1,
+        "ORDER_STATE_CANCELED": 2,
+        "ORDER_STATE_PARTIAL": 3,
+        "ORDER_STATE_FILLED": 4,
+        "ORDER_STATE_REJECTED": 5,
+        "ORDER_STATE_EXPIRED": 6,
+        "ORDER_STATE_REQUEST_ADD": 7,
+        "ORDER_STATE_REQUEST_MODIFY": 8,
+        "ORDER_STATE_REQUEST_CANCEL": 9,
+        "ORDER_FILLING_FOK": 0,
+        "ORDER_FILLING_IOC": 1,
+        "ORDER_FILLING_RETURN": 2,
+        "ORDER_FILLING_BOC": 3,
+        "ORDER_TIME_GTC": 0,
+        "ORDER_TIME_DAY": 1,
+        "ORDER_TIME_SPECIFIED": 2,
+        "ORDER_TIME_SPECIFIED_DAY": 3,
+        "ORDER_REASON_CLIENT": 0,
+        "ORDER_REASON_MOBILE": 1,
+        "ORDER_REASON_WEB": 2,
+        "ORDER_REASON_EXPERT": 3,
+        "ORDER_REASON_SL": 4,
+        "ORDER_REASON_TP": 5,
+        "ORDER_REASON_SO": 6,
+        "DEAL_TYPE_BUY": 0,
+        "DEAL_TYPE_SELL": 1,
+        "DEAL_TYPE_BALANCE": 2,
+        "DEAL_TYPE_CREDIT": 3,
+        "DEAL_TYPE_CHARGE": 4,
+        "DEAL_TYPE_CORRECTION": 5,
+        "DEAL_TYPE_BONUS": 6,
+        "DEAL_TYPE_COMMISSION": 7,
+        "DEAL_TYPE_COMMISSION_DAILY": 8,
+        "DEAL_TYPE_COMMISSION_MONTHLY": 9,
+        "DEAL_TYPE_COMMISSION_AGENT_DAILY": 10,
+        "DEAL_TYPE_COMMISSION_AGENT_MONTHLY": 11,
+        "DEAL_TYPE_INTEREST": 12,
+        "DEAL_TYPE_BUY_CANCELED": 13,
+        "DEAL_TYPE_SELL_CANCELED": 14,
+        "DEAL_DIVIDEND": 15,
+        "DEAL_DIVIDEND_FRANKED": 16,
+        "DEAL_TAX": 17,
+        "DEAL_ENTRY_IN": 0,
+        "DEAL_ENTRY_OUT": 1,
+        "DEAL_ENTRY_INOUT": 2,
+        "DEAL_ENTRY_OUT_BY": 3,
+        "DEAL_REASON_CLIENT": 0,
+        "DEAL_REASON_MOBILE": 1,
+        "DEAL_REASON_WEB": 2,
+        "DEAL_REASON_EXPERT": 3,
+        "DEAL_REASON_SL": 4,
+        "DEAL_REASON_TP": 5,
+        "DEAL_REASON_SO": 6,
+        "DEAL_REASON_ROLLOVER": 7,
+        "DEAL_REASON_VMARGIN": 8,
+        "DEAL_REASON_SPLIT": 9,
+        "TRADE_ACTION_DEAL": 1,
+        "TRADE_ACTION_PENDING": 5,
+        "TRADE_ACTION_SLTP": 6,
+        "TRADE_ACTION_MODIFY": 7,
+        "TRADE_ACTION_REMOVE": 8,
+        "TRADE_ACTION_CLOSE_BY": 10,
+        "SYMBOL_CHART_MODE_BID": 0,
+        "SYMBOL_CHART_MODE_LAST": 1,
+        "SYMBOL_CALC_MODE_FOREX": 0,
+        "SYMBOL_CALC_MODE_FUTURES": 1,
+        "SYMBOL_CALC_MODE_CFD": 2,
+        "SYMBOL_CALC_MODE_CFDINDEX": 3,
+        "SYMBOL_CALC_MODE_CFDLEVERAGE": 4,
+        "SYMBOL_CALC_MODE_FOREX_NO_LEVERAGE": 5,
+        "SYMBOL_CALC_MODE_EXCH_STOCKS": 32,
+        "SYMBOL_CALC_MODE_EXCH_FUTURES": 33,
+        "SYMBOL_CALC_MODE_EXCH_OPTIONS": 34,
+        "SYMBOL_CALC_MODE_EXCH_OPTIONS_MARGIN": 36,
+        "SYMBOL_CALC_MODE_EXCH_BONDS": 37,
+        "SYMBOL_CALC_MODE_EXCH_STOCKS_MOEX": 38,
+        "SYMBOL_CALC_MODE_EXCH_BONDS_MOEX": 39,
+        "SYMBOL_CALC_MODE_SERV_COLLATERAL": 64,
+        "SYMBOL_TRADE_MODE_DISABLED": 0,
+        "SYMBOL_TRADE_MODE_LONGONLY": 1,
+        "SYMBOL_TRADE_MODE_SHORTONLY": 2,
+        "SYMBOL_TRADE_MODE_CLOSEONLY": 3,
+        "SYMBOL_TRADE_MODE_FULL": 4,
+        "SYMBOL_TRADE_EXECUTION_REQUEST": 0,
+        "SYMBOL_TRADE_EXECUTION_INSTANT": 1,
+        "SYMBOL_TRADE_EXECUTION_MARKET": 2,
+        "SYMBOL_TRADE_EXECUTION_EXCHANGE": 3,
+        "SYMBOL_SWAP_MODE_DISABLED": 0,
+        "SYMBOL_SWAP_MODE_POINTS": 1,
+        "SYMBOL_SWAP_MODE_CURRENCY_SYMBOL": 2,
+        "SYMBOL_SWAP_MODE_CURRENCY_MARGIN": 3,
+        "SYMBOL_SWAP_MODE_CURRENCY_DEPOSIT": 4,
+        "SYMBOL_SWAP_MODE_INTEREST_CURRENT": 5,
+        "SYMBOL_SWAP_MODE_INTEREST_OPEN": 6,
+        "SYMBOL_SWAP_MODE_REOPEN_CURRENT": 7,
+        "SYMBOL_SWAP_MODE_REOPEN_BID": 8,
+        "DAY_OF_WEEK_SUNDAY": 0,
+        "DAY_OF_WEEK_MONDAY": 1,
+        "DAY_OF_WEEK_TUESDAY": 2,
+        "DAY_OF_WEEK_WEDNESDAY": 3,
+        "DAY_OF_WEEK_THURSDAY": 4,
+        "DAY_OF_WEEK_FRIDAY": 5,
+        "DAY_OF_WEEK_SATURDAY": 6,
+        "SYMBOL_ORDERS_GTC": 0,
+        "SYMBOL_ORDERS_DAILY": 1,
+        "SYMBOL_ORDERS_DAILY_NO_STOPS": 2,
+        "SYMBOL_OPTION_RIGHT_CALL": 0,
+        "SYMBOL_OPTION_RIGHT_PUT": 1,
+        "SYMBOL_OPTION_MODE_EUROPEAN": 0,
+        "SYMBOL_OPTION_MODE_AMERICAN": 1,
+        "ACCOUNT_TRADE_MODE_DEMO": 0,
+        "ACCOUNT_TRADE_MODE_CONTEST": 1,
+        "ACCOUNT_TRADE_MODE_REAL": 2,
+        "ACCOUNT_STOPOUT_MODE_PERCENT": 0,
+        "ACCOUNT_STOPOUT_MODE_MONEY": 1,
+        "ACCOUNT_MARGIN_MODE_RETAIL_NETTING": 0,
+        "ACCOUNT_MARGIN_MODE_EXCHANGE": 1,
+        "ACCOUNT_MARGIN_MODE_RETAIL_HEDGING": 2,
+        "BOOK_TYPE_SELL": 1,
+        "BOOK_TYPE_BUY": 2,
+        "BOOK_TYPE_SELL_MARKET": 3,
+        "BOOK_TYPE_BUY_MARKET": 4,
+        "TRADE_RETCODE_REQUOTE": 10004,
+        "TRADE_RETCODE_REJECT": 10006,
+        "TRADE_RETCODE_CANCEL": 10007,
+        "TRADE_RETCODE_PLACED": 10008,
+        "TRADE_RETCODE_DONE": 10009,
+        "TRADE_RETCODE_DONE_PARTIAL": 10010,
+        "TRADE_RETCODE_ERROR": 10011,
+        "TRADE_RETCODE_TIMEOUT": 10012,
+        "TRADE_RETCODE_INVALID": 10013,
+        "TRADE_RETCODE_INVALID_VOLUME": 10014,
+        "TRADE_RETCODE_INVALID_PRICE": 10015,
+        "TRADE_RETCODE_INVALID_STOPS": 10016,
+        "TRADE_RETCODE_TRADE_DISABLED": 10017,
+        "TRADE_RETCODE_MARKET_CLOSED": 10018,
+        "TRADE_RETCODE_NO_MONEY": 10019,
+        "TRADE_RETCODE_PRICE_CHANGED": 10020,
+        "TRADE_RETCODE_PRICE_OFF": 10021,
+        "TRADE_RETCODE_INVALID_EXPIRATION": 10022,
+        "TRADE_RETCODE_ORDER_CHANGED": 10023,
+        "TRADE_RETCODE_TOO_MANY_REQUESTS": 10024,
+        "TRADE_RETCODE_NO_CHANGES": 10025,
+        "TRADE_RETCODE_SERVER_DISABLES_AT": 10026,
+        "TRADE_RETCODE_CLIENT_DISABLES_AT": 10027,
+        "TRADE_RETCODE_LOCKED": 10028,
+        "TRADE_RETCODE_FROZEN": 10029,
+        "TRADE_RETCODE_INVALID_FILL": 10030,
+        "TRADE_RETCODE_CONNECTION": 10031,
+        "TRADE_RETCODE_ONLY_REAL": 10032,
+        "TRADE_RETCODE_LIMIT_ORDERS": 10033,
+        "TRADE_RETCODE_LIMIT_VOLUME": 10034,
+        "TRADE_RETCODE_INVALID_ORDER": 10035,
+        "TRADE_RETCODE_POSITION_CLOSED": 10036,
+        "TRADE_RETCODE_INVALID_CLOSE_VOLUME": 10038,
+        "TRADE_RETCODE_CLOSE_ORDER_EXIST": 10039,
+        "TRADE_RETCODE_LIMIT_POSITIONS": 10040,
+        "TRADE_RETCODE_REJECT_CANCEL": 10041,
+        "TRADE_RETCODE_LONG_ONLY": 10042,
+        "TRADE_RETCODE_SHORT_ONLY": 10043,
+        "TRADE_RETCODE_CLOSE_ONLY": 10044,
+        "TRADE_RETCODE_FIFO_CLOSE": 10045,
+        "RES_S_OK": 1,
+        "RES_E_FAIL": -1,
+        "RES_E_INVALID_PARAMS": -2,
+        "RES_E_NO_MEMORY": -3,
+        "RES_E_NOT_FOUND": -4,
+        "RES_E_INVALID_VERSION": -5,
+        "RES_E_AUTH_FAILED": -6,
+        "RES_E_UNSUPPORTED": -7,
+        "RES_E_AUTO_TRADING_DISABLED": -8,
+        "RES_E_INTERNAL_FAIL": -10000,
+        "RES_E_INTERNAL_FAIL_SEND": -10001,
+        "RES_E_INTERNAL_FAIL_RECEIVE": -10002,
+        "RES_E_INTERNAL_FAIL_INIT": -10003,
+        "RES_E_INTERNAL_FAIL_CONNECT": -10004,
+        "RES_E_INTERNAL_FAIL_TIMEOUT": -10005,
+    }
+)
+
+MT5_FUNCTIONS = (
+    "account_info",
+    "copy_rates_from",
+    "copy_rates_from_pos",
+    "copy_rates_range",
+    "copy_ticks_from",
+    "copy_ticks_range",
+    "history_deals_get",
+    "history_deals_total",
+    "history_orders_get",
+    "history_orders_total",
+    "initialize",
+    "last_error",
+    "login",
+    "market_book_add",
+    "market_book_get",
+    "market_book_release",
+    "order_calc_margin",
+    "order_calc_profit",
+    "order_check",
+    "order_send",
+    "orders_get",
+    "orders_total",
+    "positions_get",
+    "positions_total",
+    "shutdown",
+    "symbol_info",
+    "symbol_info_tick",
+    "symbol_select",
+    "symbols_get",
+    "symbols_total",
+    "terminal_info",
+    "version",
+    "Buy",
+    "Sell",
+    "Close",
+)
+
+
+def _unavailable(name: str) -> Callable[..., NoReturn]:
+    def call(*args: Any, **kwargs: Any) -> NoReturn:
+        raise RuntimeError(UNAVAILABLE_MESSAGE.format(name=name))
+
+    call.__name__ = name
+    return call
+
+
+def build_metatrader5_stub() -> ModuleType:
+    """
+    Build a stand-in that can be imported but refuses to trade.
+
+    Constants work, and every function raises, so a live call can never look successful.
+    """
+    stub = ModuleType("MetaTrader5", "Import-only stand-in for `MetaTrader5`.")
+    vars(stub).update(MT5_CONSTANTS)
+    vars(stub).update({name: _unavailable(name) for name in MT5_FUNCTIONS})
+    return stub
 
 
 def setup_mock_modules() -> None:
-    """Mock some modules not available on some OS to prevent import errors."""
-    from unittest.mock import MagicMock
+    """Register stand-ins for modules missing on this system to allow imports."""
+    if (
+        "MetaTrader5" not in sys.modules
+        and importlib.util.find_spec("MetaTrader5") is None
+    ):
+        sys.modules["MetaTrader5"] = build_metatrader5_stub()
 
-    class Mock(MagicMock):
-        @classmethod
-        def __getattr__(cls, name: str) -> Any:
-            return MagicMock()
-
-    MOCK_MODULES = []
-
-    # Mock Metatrader5 on Linux and MacOS
-    if platform.system() != "Windows":
-        MOCK_MODULES.append("MetaTrader5")
-
-    # Mock posix On windows
     if platform.system() == "Windows":
-        MOCK_MODULES.append("posix")
+        from unittest.mock import MagicMock
 
-    sys.modules.update((mod_name, Mock()) for mod_name in MOCK_MODULES)
+        sys.modules["posix"] = MagicMock()
 
 
 setup_mock_modules()

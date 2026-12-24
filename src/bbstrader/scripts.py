@@ -32,7 +32,6 @@ from bbstrader.btengine.execution import (
 from bbstrader.btengine.strategy import BaseStrategy
 from bbstrader.core.data import FinancialNews
 from bbstrader.core.strategy import Strategy
-from bbstrader.metatrader._copier import main as RunCopyApp
 from bbstrader.metatrader.copier import RunCopier, config_copier, copier_worker_process
 from bbstrader.metatrader.trade import create_trade_instance
 from bbstrader.trading.execution import RunMt5Engine
@@ -468,6 +467,9 @@ def copy_trades(unknown):
     copy_args = copy_parser.parse_args(unknown)
 
     if copy_args.mode == "GUI":
+        # Imported on demand because `tkinter` is missing on many headless systems.
+        from bbstrader.metatrader._copier import main as RunCopyApp
+
         RunCopyApp()
 
     elif copy_args.mode == "CLI":
