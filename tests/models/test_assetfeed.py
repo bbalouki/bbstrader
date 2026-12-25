@@ -1,5 +1,6 @@
 import io
 import json
+from datetime import date, timedelta
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 
@@ -10,6 +11,7 @@ import pytest
 from bbstrader.models.assetfeed import (
     ALLOWED_DAYS,
     ASSET_CLASSES,
+    CACHE_SECONDS,
     AssetFeedData,
     AssetFeedError,
 )
@@ -234,10 +236,10 @@ def test_invalid_timeout_raises():
 @pytest.mark.parametrize(
     "code, expected",
     [
-        (401, "rejected the API key"),
-        (403, "denied access"),
+        (401, "the API key was not accepted"),
+        (403, "cannot use the data"),
         (422, "no mentions data"),
-        (429, "request limit"),
+        (429, "too many requests"),
         (500, "HTTP 500"),
     ],
 )
@@ -252,15 +254,37 @@ def test_http_errors_are_explained(mocker, client, code, expected):
     assert KEY not in str(info.value)
 
 
-def test_http_error_includes_message_from_body(mocker, client):
-    body = {"success": False, "error": {"code": "forbidden", "message": "Plan limit"}}
+@pytest.mark.parametrize(
+    "code, error_code, days, expected",
+    [
+        (403, "tier_restricted", 30, "does not include 30 days.*Use days=7"),
+        (403, "tier_restricted", 7, "does not include this data"),
+        (429, "credits_exhausted", 7, "no requests left.*after 2026-12-20"),
+        (429, "insufficient_credits", 7, "no requests left"),
+        (429, "member_limit_reached", 7, "no requests left"),
+        (402, "insufficient_credits", 7, "no requests left"),
+        (429, "rate_limited", 7, "too many requests in a short time"),
+    ],
+)
+def test_refusals_say_what_to_do(mocker, client, code, error_code, days, expected):
+    body = {
+        "success": False,
+        "error": {
+            "code": error_code,
+            "message": "SERVER WORDING",
+            "resets_at": "2026-12-20T00:00:00Z",
+        },
+    }
     fake = _fake_urlopen(
-        {"mentions": _http_error(403, body), "index": _http_error(403)}
+        {"mentions": _http_error(code, body), "index": _http_error(code, body)}
     )
     mocker.patch(URLOPEN, fake)
 
-    with pytest.raises(AssetFeedError, match="Plan limit"):
-        client.get_daily("AAPL", days=365)
+    with pytest.raises(AssetFeedError, match=expected) as info:
+        client.get_daily("AAPL", days=days)
+
+    assert info.value.status_code == code
+    assert "SERVER WORDING" not in str(info.value)
 
 
 @pytest.mark.parametrize(
@@ -365,3 +389,61 @@ def test_documented_choices_are_accepted(mocker, client):
     for asset_class in ASSET_CLASSES:
         for days in ALLOWED_DAYS:
             assert len(client.get_daily("X", asset_class, days)) == 1
+
+
+def _seven_day_urlopen():
+    """Answer like a key limited to 7 days: a longer window is refused, and the
+    newest point is the day before yesterday."""
+    calls = []
+
+    def fake(request, timeout=None):
+        calls.append(request)
+        query = parse_qs(urlparse(request.full_url).query)
+        days = int(query["days"][0])
+        if days > 7:
+            raise _http_error(403, {"error": {"code": "tier_restricted"}})
+        last = date.today() - timedelta(days=2)
+        points = [
+            ((last - timedelta(days=days - 1 - i)).isoformat(), 40 + i)
+            for i in range(days)
+        ]
+        return _Response(_payload(query["kind"][0], points))
+
+    fake.calls = calls
+    return fake
+
+
+def test_default_call_needs_no_more_than_seven_days(mocker, client):
+    mocker.patch(URLOPEN, _seven_day_urlopen())
+
+    df = client.get_daily("AAPL")
+
+    assert len(df) == 7
+    assert df["date"].iloc[-1].date() == date.today() - timedelta(days=2)
+
+
+def test_repeated_call_is_answered_from_memory(mocker, client):
+    fake = _seven_day_urlopen()
+    mocker.patch(URLOPEN, fake)
+
+    first = client.get_daily("AAPL")
+    first.loc[0, "mentions"] = 999999
+    second = client.get_daily("AAPL")
+
+    assert len(fake.calls) == 2
+    assert second.loc[0, "mentions"] == 40
+
+
+def test_memory_is_per_query_and_expires(mocker, client):
+    fake = _seven_day_urlopen()
+    mocker.patch(URLOPEN, fake)
+    clock = mocker.patch("bbstrader.models.assetfeed.time.monotonic")
+
+    clock.return_value = 1000.0
+    client.get_daily("AAPL")
+    client.get_daily("MSFT")
+    assert len(fake.calls) == 4
+
+    clock.return_value = 1000.0 + CACHE_SECONDS + 1
+    client.get_daily("AAPL")
+    assert len(fake.calls) == 6

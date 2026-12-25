@@ -3,7 +3,7 @@ Overview
 ========
 
 An optional data source that returns daily mention counts and a sentiment index for an
-asset from the `AssetFeed <https://assetfeed.com/market-data/api>`_ API as a pandas
+asset from the `AssetFeed <https://assetfeed.com/market-data/api?utm_source=github&utm_medium=pr&utm_campaign=integrations&utm_content=bbstrader>`_ API as a pandas
 ``DataFrame``. The numbers can be used next to the text-based models in
 ``bbstrader.models.nlp``, for example as a feature in a strategy or a research notebook.
 
@@ -16,7 +16,7 @@ Example
 
 >>> from bbstrader.models.assetfeed import AssetFeedData
 >>> data = AssetFeedData()  # reads ASSETFEED_API_KEY
->>> df = data.get_daily("AAPL", asset_class="stock", days=30)
+>>> df = data.get_daily("AAPL", asset_class="stock")
 >>> df.columns.tolist()
 ['date', 'mentions', 'sentiment']
 
@@ -24,12 +24,14 @@ Notes
 =====
 
 ``sentiment`` is the AssetFeed Sentiment Index on a 0-100 scale. Days without an index
-value are kept as missing values (``NaN``) and are not filled. How many days of history
-are available depends on the plan attached to the API key.
+value are kept as missing values (``NaN``) and are not filled. By default 7 days are
+requested. A longer window works only if your key covers it. The data can be delayed, so
+the newest row may be the day before yesterday. An answer is reused for a few hours.
 """
 
 import json
 import os
+import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -42,6 +44,7 @@ __all__ = [
     "AssetFeedError",
     "ASSET_CLASSES",
     "ALLOWED_DAYS",
+    "CACHE_SECONDS",
 ]
 
 API_URL = "https://api.assetfeed.com/api/v2/get_chart_data"
@@ -52,6 +55,19 @@ ASSET_CLASSES = ("stock", "etf", "forex", "commodity", "crypto")
 
 #: Window lengths (in days) accepted by the API.
 ALLOWED_DAYS = (3, 7, 14, 30, 90, 180, 365)
+
+#: Window asked for when ``days`` is not given.
+DEFAULT_DAYS = 7
+
+# Error codes that mean the key has no requests left.
+_NO_REQUESTS_LEFT = (
+    "credits_exhausted",
+    "insufficient_credits",
+    "member_limit_reached",
+)
+
+#: How long an :class:`AssetFeedData` object reuses an answer for the same query.
+CACHE_SECONDS = 6 * 60 * 60
 
 # Plural spellings that are accepted for convenience and mapped to the API values.
 _CLASS_ALIASES = {"stocks": "stock", "etfs": "etf", "commodities": "commodity"}
@@ -92,14 +108,16 @@ class AssetFeedData(object):
             raise ValueError("timeout must be a positive number of seconds.")
         self._api_key = key
         self.timeout = timeout
+        self._cache: dict[tuple[str, str, int], tuple[float, pd.DataFrame]] = {}
 
     def get_daily(
-        self, symbol: str, asset_class: str = "stock", days: int = 30
+        self, symbol: str, asset_class: str = "stock", days: int = DEFAULT_DAYS
     ) -> pd.DataFrame:
         """Return daily mentions and sentiment for one asset.
 
         Two requests are made (``mentions`` and ``index``) and the results are joined
-        on the date.
+        on the date. The same query on the same object is answered from memory for
+        :data:`CACHE_SECONDS`.
 
         Args:
             symbol: Asset identifier as used by AssetFeed: a ticker for stocks and
@@ -109,7 +127,7 @@ class AssetFeedData(object):
                 or ``"crypto"`` (case-insensitive; ``"stocks"`` and ``"commodities"``
                 are also accepted).
             days: Number of days of history. One of 3, 7, 14, 30, 90, 180 or 365.
-                The longest window available depends on your plan.
+                Defaults to 7; a longer window works only if your key covers it.
 
         Returns:
             A DataFrame with the columns ``date`` (datetime64, one row per UTC day,
@@ -124,6 +142,11 @@ class AssetFeedData(object):
         symbol = self._check_symbol(symbol)
         asset_class = self._check_asset_class(asset_class)
         days = self._check_days(days)
+
+        query = (symbol, asset_class, days)
+        cached = self._cache.get(query)
+        if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+            return cached[1].copy()
 
         mentions = self._fetch_series(symbol, asset_class, "mentions", days)
         index = self._fetch_series(symbol, asset_class, "index", days)
@@ -140,7 +163,8 @@ class AssetFeedData(object):
             raise AssetFeedError(
                 f"AssetFeed returned values that could not be read for {symbol!r}."
             ) from exc
-        return frame
+        self._cache[query] = (time.monotonic(), frame)
+        return frame.copy()
 
     @staticmethod
     def _check_symbol(symbol: str) -> str:
@@ -219,7 +243,7 @@ class AssetFeedData(object):
                 body = response.read()
         except HTTPError as exc:
             raise AssetFeedError(
-                self._http_error_message(exc, symbol, kind), exc.code
+                self._http_error_message(exc, symbol, kind, params["days"]), exc.code
             ) from None
         except URLError as exc:
             raise AssetFeedError(f"Could not reach AssetFeed: {exc.reason}") from exc
@@ -251,29 +275,54 @@ class AssetFeedData(object):
         return str(error or payload.get("message") or "")
 
     @classmethod
-    def _http_error_message(cls, exc: HTTPError, symbol: str, kind: str) -> str:
+    def _http_error_message(
+        cls, exc: HTTPError, symbol: str, kind: str, days: int
+    ) -> str:
+        """Say what happened and what to do, for the given failed response."""
         try:
             raw = exc.read().decode("utf-8", errors="replace")
         except Exception:
             raw = ""
         try:
-            detail = cls._detail(json.loads(raw))
+            payload = json.loads(raw)
+            detail = cls._detail(payload)
         except ValueError:
-            detail = raw.strip()[:200]
-        suffix = f": {detail}" if detail else ""
+            payload, detail = None, raw.strip()[:200]
+        error = payload.get("error") if isinstance(payload, dict) else None
+        error = error if isinstance(error, dict) else {}
+        code = error.get("code")
 
         if exc.code == 401:
             return (
-                "AssetFeed rejected the API key (HTTP 401). Check the key passed as "
-                f"api_key or set in {API_KEY_ENV}."
+                "AssetFeed: the API key was not accepted (HTTP 401). Check the key "
+                f"passed as api_key or set in {API_KEY_ENV}."
             )
+        if exc.code == 403 and code == "tier_restricted":
+            if days > DEFAULT_DAYS:
+                return (
+                    f"AssetFeed: this key does not include {days} days (HTTP 403). "
+                    f"Use days={DEFAULT_DAYS} or fewer."
+                )
+            return "AssetFeed: this key does not include this data (HTTP 403)."
         if exc.code == 403:
             return (
-                f"AssetFeed denied access (HTTP 403){suffix}. The key may not cover "
-                "this asset class or history length."
+                "AssetFeed: this account cannot use the data right now (HTTP 403). "
+                "Check the account at assetfeed.com."
             )
+        if exc.code == 402 or (exc.code == 429 and code in _NO_REQUESTS_LEFT):
+            resets_at = str(error.get("resets_at") or "")[:10]
+            when = f" after {resets_at}" if resets_at else " later"
+            return (
+                f"AssetFeed: this key has no requests left for now (HTTP {exc.code}). "
+                f"Try again{when}."
+            )
+        if exc.code == 429:
+            return (
+                "AssetFeed: too many requests in a short time (HTTP 429). "
+                "Wait and try again."
+            )
+
+        suffix = f": {detail}" if detail else ""
         if exc.code == 422:
             return f"AssetFeed has no {kind} data for {symbol!r} (HTTP 422){suffix}."
-        if exc.code == 429:
-            return f"AssetFeed request limit reached (HTTP 429){suffix}."
         return f"AssetFeed request failed (HTTP {exc.code}){suffix}."

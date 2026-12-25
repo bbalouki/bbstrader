@@ -69,6 +69,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   action fails. If you used the copier, check `~/.bbstrader/logs/copier.log` and change any
   password that appears there.
 
+### Fixed
+
+- `models.assetfeed`: `get_daily()` now asks for 7 days by default, the longest window every
+  AssetFeed key covers, and reuses an answer for six hours.
+
 ## [2.3.0]
 
 ### Added
