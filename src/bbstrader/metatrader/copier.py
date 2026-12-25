@@ -1,8 +1,7 @@
-import concurrent.futures as cf
 import configparser
 import multiprocessing as mp
-import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
 from multiprocessing.synchronize import Event
@@ -11,6 +10,7 @@ from typing import Any, Literal
 
 from loguru import logger as log
 
+from bbstrader.api import Mt5client as client
 from bbstrader.api.client import TradeOrder, TradePosition  # type: ignore
 from bbstrader.config import BBSTRADER_DIR
 from bbstrader.metatrader.account import Account
@@ -78,6 +78,13 @@ RETURN_RETCODE = [
     Mt5.TRADE_RETCODE_INVALID_STOPS,
     Mt5.TRADE_RETCODE_NO_CHANGES,
 ]
+
+
+# MetaTrader 5 refuses a request whose comment is longer.
+MAX_COMMENT_LENGTH = 29
+
+# How long a copied trade may take to show up in the destination account.
+COPY_CONFIRMATION_SECONDS = 10.0
 
 
 class OrderAction(Enum):
@@ -281,6 +288,7 @@ class TradeCopier(object):
         "log_queue",
         "_last_session",
         "_running",
+        "_sent_copies",
     )
 
     source: dict
@@ -402,6 +410,7 @@ class TradeCopier(object):
             shutdown_event if shutdown_event is not None else mp.Event()
         )
         self._last_session = datetime.now().date()
+        self._sent_copies: dict[tuple, float] = {}
         self._running = True
 
     @property
@@ -464,21 +473,35 @@ class TradeCopier(object):
                 type="error",
             )
 
+    def _read_account(
+        self, account: dict, kind: Literal["orders", "positions"], symbol
+    ):
+        """
+        Read the open trades of an account.
+
+        A failed read must never look like an empty account: that would close every
+        copied trade, or copy all of them a second time.
+        """
+        check_mt5_connection(**account)
+        fetch = client.orders_get if kind == "orders" else client.positions_get
+        trades = fetch() if symbol is None else fetch(symbol)
+        if trades is None:
+            raise ConnectionError(
+                f"Unable to read {kind} of @{account.get('login')}: {Mt5.last_error()}"
+            )
+        return trades
+
     def source_orders(self, symbol=None):
-        check_mt5_connection(**self.source)
-        return Account(**self.source).get_orders(symbol=symbol)
+        return self._read_account(self.source, "orders", symbol)
 
     def source_positions(self, symbol=None):
-        check_mt5_connection(**self.source)
-        return Account(**self.source).get_positions(symbol=symbol)
+        return self._read_account(self.source, "positions", symbol)
 
     def destination_orders(self, destination: dict, symbol=None):
-        check_mt5_connection(**destination)
-        return Account(**destination).get_orders(symbol=symbol)
+        return self._read_account(destination, "orders", symbol)
 
     def destination_positions(self, destination: dict, symbol=None):
-        check_mt5_connection(**destination)
-        return Account(**destination).get_positions(symbol=symbol)
+        return self._read_account(destination, "positions", symbol)
 
     def get_copy_symbol(self, symbol, destination: dict = None, type="destination"):
         symbols = get_copy_symbols(destination, self.source)
@@ -534,15 +557,26 @@ class TradeCopier(object):
                 return True
             return False
 
+    def _send(self, request: dict):
+        result = Mt5.order_send(request)
+        if result is None:
+            raise RuntimeError(f"Request refused by the terminal: {Mt5.last_error()}")
+        return result
+
     def _update_filling_type(self, request, result):
-        new_result = result
-        if result.retcode == Mt5.TRADE_RETCODE_INVALID_FILL:
-            for fill in FILLING_TYPE:
-                request["type_filling"] = fill
-                new_result = Mt5.order_send(request)
-                if new_result.retcode == Mt5.TRADE_RETCODE_DONE:
-                    break
-        return new_result
+        for fill in FILLING_TYPE:
+            if result.retcode != Mt5.TRADE_RETCODE_INVALID_FILL:
+                break
+            request["type_filling"] = fill
+            result = self._send(request)
+        return result
+
+    def _is_awaiting_confirmation(self, copy_key: tuple) -> bool:
+        sent_at = self._sent_copies.get(copy_key)
+        return (
+            sent_at is not None
+            and time.monotonic() - sent_at < COPY_CONFIRMATION_SECONDS
+        )
 
     def handle_retcode(self, retcode) -> int:
         if retcode in STOP_RETCODES:
@@ -554,6 +588,10 @@ class TradeCopier(object):
 
     def copy_new_trade(self, trade: TradeOrder | TradePosition, destination: dict):
         if not self.iscopy_time():
+            return
+        magic = self._get_magic(trade.ticket)
+        copy_key = (destination.get("login"), magic, trade.type in [0, 1])
+        if self._is_awaiting_confirmation(copy_key):
             return
         check_mt5_connection(**destination)
         symbol = self.get_copy_symbol(trade.symbol, destination)
@@ -573,19 +611,21 @@ class TradeCopier(object):
             Mt5.TRADE_ACTION_DEAL if trade.type in [0, 1] else Mt5.TRADE_ACTION_PENDING
         )
         tick = Mt5.symbol_info_tick(symbol)
-        price = tick.bid if trade.type == 0 else tick.ask
+        price = tick.ask if trade.type == 0 else tick.bid
         try:
             request = dict(
                 symbol=symbol,
                 action=trade_action,
-                volume=lot,
+                volume=float(lot),
                 price=price,
                 sl=trade.sl,
                 tp=trade.tp,
                 type=ORDER_TYPE[trade.type][0],
-                magic=self._get_magic(trade.ticket),
+                magic=magic,
                 deviation=Mt5.symbol_info(symbol).spread,
-                comment=destination.get("comment", trade.comment + "#bbstrader"),
+                comment=destination.get("comment", trade.comment + "#bbstrader")[
+                    :MAX_COMMENT_LENGTH
+                ],
                 type_time=Mt5.ORDER_TIME_GTC,
                 type_filling=Mt5.ORDER_FILLING_FOK,
             )
@@ -595,9 +635,16 @@ class TradeCopier(object):
             if trade.type in [6, 7]:
                 request["stoplimit"] = trade.price_stoplimit
 
-            result = Mt5.order_send(request)
+            result = self._send(request)
             if result.retcode != Mt5.TRADE_RETCODE_DONE:
                 result = self._update_filling_type(request, result)
+            # A timed out request may still have been executed by the server.
+            if result.retcode in (
+                Mt5.TRADE_RETCODE_DONE,
+                Mt5.TRADE_RETCODE_PLACED,
+                Mt5.TRADE_RETCODE_TIMEOUT,
+            ):
+                self._sent_copies[copy_key] = time.monotonic()
             action = ORDER_TYPE[trade.type][1]
             copy_action = "Position" if trade.type in [0, 1] else "Order"
             if result.retcode == Mt5.TRADE_RETCODE_DONE:
@@ -631,7 +678,7 @@ class TradeCopier(object):
             "tp": source_order.tp,
             "stoplimit": source_order.price_stoplimit,
         }
-        result = Mt5.order_send(request)
+        result = self._send(request)
         if result.retcode != Mt5.TRADE_RETCODE_DONE:
             result = self._update_filling_type(request, result)
         if result.retcode == Mt5.TRADE_RETCODE_DONE:
@@ -655,7 +702,7 @@ class TradeCopier(object):
             "action": Mt5.TRADE_ACTION_REMOVE,
             "order": order.ticket,
         }
-        result = Mt5.order_send(request)
+        result = self._send(request)
         if result.retcode != Mt5.TRADE_RETCODE_DONE:
             result = self._update_filling_type(request, result)
         if result.retcode == Mt5.TRADE_RETCODE_DONE:
@@ -687,7 +734,7 @@ class TradeCopier(object):
             "sl": source_pos.sl,
             "tp": source_pos.tp,
         }
-        result = Mt5.order_send(request)
+        result = self._send(request)
         if result.retcode != Mt5.TRADE_RETCODE_DONE:
             result = self._update_filling_type(request, result)
         if result.retcode == Mt5.TRADE_RETCODE_DONE:
@@ -721,7 +768,7 @@ class TradeCopier(object):
             "type_time": Mt5.ORDER_TIME_GTC,
             "type_filling": Mt5.ORDER_FILLING_FOK,
         }
-        result = Mt5.order_send(request)
+        result = self._send(request)
         if result.retcode != Mt5.TRADE_RETCODE_DONE:
             result = self._update_filling_type(request, result)
 
@@ -756,9 +803,9 @@ class TradeCopier(object):
     def get_positions(
         self, destination: dict
     ) -> tuple[list[TradePosition], list[TradePosition]]:
-        source_positions = self.source_positions() or []
+        source_positions = self.source_positions()
         dest_symbols = get_copy_symbols(destination, self.source)
-        dest_positions = self.destination_positions(destination) or []
+        dest_positions = self.destination_positions(destination)
         source_positions = self.filter_positions_and_orders(
             source_positions, symbols=dest_symbols
         )
@@ -770,9 +817,9 @@ class TradeCopier(object):
     def get_orders(
         self, destination: dict
     ) -> tuple[list[TradeOrder], list[TradeOrder]]:
-        source_orders = self.source_orders() or []
+        source_orders = self.source_orders()
         dest_symbols = get_copy_symbols(destination, self.source)
-        dest_orders = self.destination_orders(destination) or []
+        dest_orders = self.destination_orders(destination)
         source_orders = self.filter_positions_and_orders(
             source_orders, symbols=dest_symbols
         )
@@ -880,11 +927,18 @@ class TradeCopier(object):
             else:
                 self.log_message(f"Warning: Unknown action type '{action_type.value}'")
         except Exception as e:
-            self.log_error(
-                f"Error executing action {action_type.value} with args {args}: {e}"
-            )
+            # The account settings hold a password, so only the login may be logged.
+            login = args[-1].get("login")
+            self.log_error(f"Error executing {action_type.value} on @{login}: {e}")
 
-    def process_all_orders(self, destination, max_workers=10):
+    def _execute_all(self, execute: Callable[[tuple], None], actions: list[tuple]):
+        # A process holds a single terminal connection, so actions cannot run in parallel.
+        for action in actions:
+            if self.shutdown_event.is_set():
+                break
+            execute(action)
+
+    def process_all_orders(self, destination):
         source_orders, destination_orders = self.get_orders(destination)
         _, destination_positions = self.get_positions(destination)
 
@@ -902,10 +956,7 @@ class TradeCopier(object):
             self._get_orders_to_sync(source_orders, destination_positions, destination)
         )
 
-        if not orders_actions:
-            return
-        with cf.ProcessPoolExecutor(max_workers=max_workers) as executor:
-            list(executor.map(self._execute_order_action, orders_actions))
+        self._execute_all(self._execute_order_action, orders_actions)
 
     def _get_new_positions(
         self, source_positions, destination_positions, destination
@@ -999,11 +1050,11 @@ class TradeCopier(object):
             else:
                 self.log_message(f"Warning: Unknown action type '{action_type.value}'")
         except Exception as e:
-            self.log_error(
-                f"Error executing action {action_type.value} with args {args}: {e}"
-            )
+            # The account settings hold a password, so only the login may be logged.
+            login = args[-1].get("login")
+            self.log_error(f"Error executing {action_type.value} on @{login}: {e}")
 
-    def process_all_positions(self, destination, max_workers=20):
+    def process_all_positions(self, destination):
         source_positions, destination_positions = self.get_positions(destination)
         _, destination_orders = self.get_orders(destination)
 
@@ -1029,10 +1080,7 @@ class TradeCopier(object):
             )
         )
 
-        if not positions_actions:
-            return
-        with cf.ProcessPoolExecutor(max_workers=max_workers) as executor:
-            list(executor.map(self._execute_position_action, positions_actions))
+        self._execute_all(self._execute_position_action, positions_actions)
 
     def copy_orders(self, destination: dict):
         if self._copy_what(destination) not in ["all", "orders"]:
@@ -1046,47 +1094,60 @@ class TradeCopier(object):
         check_mt5_connection(**destination)
         self.process_all_positions(destination)
 
+    def _shares_source_terminal(self, destination: dict) -> bool:
+        if destination.get("path") != self.source.get("path"):
+            return False
+        self.log_message(
+            f"Source and destination accounts are on the same MetaTrader 5 "
+            f"installation ({self.source.get('path')}), which is not allowed.",
+            type="error",
+        )
+        return True
+
+    def _copy_until_stopped(self, destinations: list[dict]):
+        try:
+            while not self.shutdown_event.is_set():
+                for destination in destinations:
+                    if self.shutdown_event.is_set():
+                        break
+                    try:
+                        self.copy_positions(destination)
+                        self.copy_orders(destination)
+                    except Exception as e:
+                        self.log_error(f"An error occurred during the sync cycle: {e}")
+                time.sleep(self.sleeptime)
+        except KeyboardInterrupt:
+            self.log_message("KeyboardInterrupt received, stopping the Trade Copier...")
+            self.stop()
+
     def start_copy_process(self, destination: dict):
         """
-        Worker process: copies orders and positions concurrently for a single destination account.
+        Worker process: copies orders and positions for a single destination account.
         """
-        if destination.get("path") == self.source.get("path"):
-            self.log_message(
-                f"Source and destination accounts are on the same MetaTrader 5 "
-                f"installation ({self.source.get('path')}), which is not allowed."
-            )
+        if self._shares_source_terminal(destination):
             return
 
         self.log_message(
             f"Copy process started for source @{self.source.get('login')} "
             f"and destination @{destination.get('login')}"
         )
-        while not self.shutdown_event.is_set():
-            try:
-                self.copy_positions(destination)
-                self.copy_orders(destination)
-            except KeyboardInterrupt:
-                self.log_message(
-                    "KeyboardInterrupt received, stopping the Trade Copier..."
-                )
-                self.stop()
-            except Exception as e:
-                self.log_error(f"An error occurred during the sync cycle: {e}")
-            time.sleep(self.sleeptime)
-
+        self._copy_until_stopped([destination])
         self.log_message(
             f"Process exiting for destination @{destination.get('login')} due to shutdown event."
         )
 
     def run(self):
         """
-        Entry point: Starts a dedicated worker thread for EACH destination account to run concurrently.
+        Entry point: copies to each destination account in turn until stopped.
+
+        Every account needs the only terminal connection of the process. To copy to
+        several accounts at the same time, start one process per destination instead.
         """
         self.log_message(
             f"Main Copier instance starting for source @{self.source.get('login')}."
         )
         self.log_message(
-            f"Found {len(self.destinations)} destination accounts to process in parallel."
+            f"Found {len(self.destinations)} destination accounts to process."
         )
         if len(set([d.get("path") for d in self.destinations])) < len(
             self.destinations
@@ -1097,40 +1158,14 @@ class TradeCopier(object):
             )
             return
 
-        worker_threads = []
-
-        for destination in self.destinations:
-            self.log_message(
-                f"Creating worker thread for destination @{destination.get('login')}"
-            )
-            try:
-                thread = threading.Thread(
-                    target=self.start_copy_process,
-                    args=(destination,),
-                    name=f"Worker-{destination.get('login')}",
-                )
-                worker_threads.append(thread)
-                thread.start()
-            except Exception as e:
-                self.log_error(
-                    f"Error executing thread Worker-{destination.get('login')} : {e}"
-                )
-
-        self.log_message(f"All {len(worker_threads)} worker threads have been started.")
-        try:
-            while not self.shutdown_event.is_set():
-                time.sleep(1)
-        except KeyboardInterrupt:
-            self.log_message(
-                "\nKeyboardInterrupt detected by main thread. Initiating shutdown..."
-            )
-        finally:
-            self.stop()
-            self.log_message("Waiting for all worker threads to complete...")
-            for thread in worker_threads:
-                thread.join()
-
-            self.log_message("All worker threads have shut down. Copier exiting.")
+        destinations = [
+            d for d in self.destinations if not self._shares_source_terminal(d)
+        ]
+        if not destinations:
+            return
+        self._copy_until_stopped(destinations)
+        self.stop()
+        self.log_message("Copier exiting.")
 
     def stop(self):
         """

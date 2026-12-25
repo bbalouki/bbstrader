@@ -29,19 +29,34 @@ jobs:
         uses: astral-sh/setup-uv@v7
 
       - name: Install lint dependencies
-        run: uv pip install --system ruff mypy types-PyYAML types-tabulate
+        # `--locked` also fails when `pyproject.toml` and `uv.lock` disagree or cannot be
+        # parsed, which would otherwise silently stop dependency updates.
+        run: uv sync --locked --only-group dev
 
       - name: Ruff check
-        run: ruff check .
+        run: uv run --no-sync ruff check .
 
       - name: Ruff format check
-        run: ruff format --check .
+        run: uv run --no-sync ruff format --check .
 
-      - name: mypy (advisory)
-        # The codebase's type coverage is being improved incrementally (see
-        # CONTRIBUTING.md); mypy findings are surfaced here without failing CI.
-        continue-on-error: true
-        run: mypy
+      - name: mypy (no new errors)
+        # Existing errors are tolerated. Lower the limit whenever some get fixed.
+        env:
+          MAX_ERRORS: "251"
+        run: |
+          status=0
+          uv run --no-sync mypy > mypy.log || status=$?
+          cat mypy.log
+          if [ "$status" -gt 1 ]; then
+            echo "::error::mypy crashed"
+            exit "$status"
+          fi
+          count=$(grep -c ": error:" mypy.log || true)
+          echo "mypy errors: $count (limit: $MAX_ERRORS)"
+          if [ "$count" -gt "$MAX_ERRORS" ]; then
+            echo "::error::This change adds type errors ($count, limit $MAX_ERRORS)"
+            exit 1
+          fi
 
   cpp:
     name: C++ (clang-format)

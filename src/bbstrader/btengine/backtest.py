@@ -1,5 +1,6 @@
 import queue
 import time
+import warnings
 from datetime import datetime
 from typing import Any, List, Literal, Optional, Type
 
@@ -367,22 +368,21 @@ class ZiplineEngine: ...
 def run_backtest_with(
     engine: Literal["bbstrader", "cerebro", "zipline"], **kwargs: Any
 ) -> Optional[pd.DataFrame]:
-    """ """
+    """
+    Run a backtest with the given engine.
+
+    .. deprecated:: 2.4.0
+        Only the `bbstrader` engine was ever implemented, use `run_backtest` instead.
+    """
+    warnings.warn(
+        "`run_backtest_with` is deprecated, use `run_backtest` instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     if engine == "bbstrader":
-        return run_backtest(
-            symbol_list=kwargs.get("symbol_list"),  # type: ignore
-            start_date=kwargs.get("start_date"),  # type: ignore
-            data_handler=kwargs.get("data_handler"),  # type: ignore
-            strategy=kwargs.get("strategy"),  # type: ignore
-            exc_handler=kwargs.get("exc_handler"),
-            initial_capital=kwargs.get("initial_capital", 100000.0),
-            heartbeat=kwargs.get("heartbeat", 0.0),
-            **kwargs,
-        )
+        return run_backtest(**kwargs)
     elif engine == "cerebro":
-        # TODO:
         raise NotImplementedError("cerebro engine is not supported yet")
     elif engine == "zipline":
-        # TODO:
         raise NotImplementedError("zipline engine is not supported yet")
     return None

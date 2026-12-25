@@ -6,7 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for suggesting an improvement! Please search [existing issues](https://github.com/bbalouki/bbstrader/issues) first to avoid duplicates.
+        **bbstrader is in maintenance mode.** The maintainer fixes bugs and reviews contributions, but does not build new features. A request is accepted only if you, or someone else, will submit the pull request.
+
+        Please search [existing issues](https://github.com/bbalouki/bbstrader/issues) first to avoid duplicates.
 
   - type: textarea
     id: problem
@@ -57,7 +59,9 @@ body:
     attributes:
       label: Contribution
       options:
-        - label: I would be willing to submit a pull request for this feature.
+        - label: I understand that this feature will only be added if a contributor submits a pull request.
+          required: true
+        - label: I am willing to submit that pull request.
           required: false
 
   - type: checkboxes

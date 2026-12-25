@@ -1,7 +1,10 @@
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from datetime import datetime
-from bbstrader.btengine.backtest import BacktestEngine
+
+import pytest
+
+from bbstrader.btengine.backtest import BacktestEngine, run_backtest_with
 
 
 class TestBacktestEngine(unittest.TestCase):
@@ -53,6 +56,32 @@ class TestBacktestEngine(unittest.TestCase):
 
         result = engine.simulate_trading()
         self.assertTrue(hasattr(result, "__class__"))
+
+
+def test_run_backtest_with_forwards_each_argument_once():
+    arguments = {
+        "symbol_list": ["FAKE"],
+        "start_date": datetime(2020, 1, 1),
+        "data_handler": MagicMock(),
+        "strategy": MagicMock(),
+        "initial_capital": 5000.0,
+        "custom_option": 1,
+    }
+
+    with (
+        patch("bbstrader.btengine.backtest.run_backtest", autospec=True) as run,
+        pytest.deprecated_call(),
+    ):
+        result = run_backtest_with("bbstrader", **arguments)
+
+    run.assert_called_once_with(**arguments)
+    assert result is run.return_value
+
+
+@pytest.mark.parametrize("engine", ["cerebro", "zipline"])
+def test_run_backtest_with_rejects_unimplemented_engines(engine):
+    with pytest.deprecated_call(), pytest.raises(NotImplementedError, match=engine):
+        run_backtest_with(engine)
 
 
 if __name__ == "__main__":

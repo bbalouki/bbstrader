@@ -19,7 +19,7 @@ Instead, report it privately using one of:
 1. **GitHub Private Vulnerability Reporting** (preferred): open a
    [new security advisory](https://github.com/bbalouki/bbstrader/security/advisories/new) for
    this repository.
-2. **Email**: [bertin@bbs-trading.com](mailto:bertin@bbs-trading.com) with details of the issue.
+2. **Email**: [bbsimyeli@gmail.com](mailto:bbsimyeli@gmail.com) with details of the issue.
 
 Please include, where possible:
 
@@ -29,8 +29,11 @@ Please include, where possible:
 
 ### What to expect
 
-- Acknowledgement of your report within **5 business days**.
-- An initial assessment of severity and impact within **10 business days**.
+`bbstrader` is maintained by volunteers in their spare time, so these are goals rather than
+guarantees:
+
+- Acknowledgement of your report within **2 weeks**.
+- An initial assessment of severity and impact within **30 days**.
 - We will keep you informed as a fix is developed, and credit you in the release notes /
   advisory unless you prefer to remain anonymous.
 - Once a fix is released, we will publish a GitHub Security Advisory describing the issue and

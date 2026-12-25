@@ -19,6 +19,10 @@
 
 ## Welcome to bbstrader, The Ultimate C++ & Python Trading Powerhouse!
 
+> **Project status: maintenance mode.** Bugs are still fixed and contributions are welcome,
+> but the maintainer is not developing new features. See [CONTRIBUTING.md](CONTRIBUTING.md)
+> to propose a change.
+
 ## Table of Contents
 
 - [Overview](#overview)
@@ -34,6 +38,7 @@
     - [Account API](#account-api)
   - [3. `trading`: Live Execution & Strategy Orchestrator](#3-trading-live-execution--strategy-orchestrator)
   - [4. `models`: Quant Toolkit for Signals & Risk](#4-models-quant-toolkit-for-signals--risk)
+- [What's New in 2.4.0](#whats-new-in-240)
 - [What's New in 2.3.0](#whats-new-in-230)
 - [Getting Started](#getting-started)
   - [Prerequisites](#prerequisites)
@@ -63,7 +68,7 @@ In a crowded field of trading libraries, `bbstrader` is architected to solve the
   `bbstrader` adapts to your workflow.
   - **Automation Fanatics**: Use the CLI for headless scripts, cron jobs, and server deployments.
   - **Visual Traders**: Launch the Desktop GUI (currently for Copy Trading) to monitor your master and slave accounts, check replication status, and manage connections visually.
-  - **Cross-Platform & Future-Proof**: Works on Windows, macOS, Linux. (IBKR integration in development).
+  - **Cross-Platform & Future-Proof**: Works on Windows, macOS, Linux.
 
 ## Trusted by Traders Worldwide
 
@@ -329,6 +334,20 @@ if score > 0.7:  # Bullish? Buy!
 `config`: Manages JSON configs in ~/.bbstrader/.
 `api`: Handler injections for bridges.
 
+## What's New in 2.4.0
+
+Version 2.4.0 focuses on reliability and moves the project into maintenance mode:
+
+- **The trade copier works again.** Since 2.0.7 it failed before sending any order. Test it on demo
+  accounts before using it with real money.
+- **Safer live orders.** Market orders use the correct side of the price, lost connections are
+  retried, and an order that times out is never sent twice.
+- **Clear errors without MetaTrader 5.** Live calls now fail on Linux and macOS instead of appearing
+  to succeed.
+- **Easier installation.** `bbstrader[all]` installs on every platform, and Python 3.14 is supported.
+
+See the [changelog](CHANGELOG.md) for the full list, including the changes in behavior.
+
 ## What's New in 2.3.0
 
 Version 2.3.0 turns `btengine` into a full research-to-production backtesting stack: new modules for
@@ -337,31 +356,31 @@ experiments, plus a broker-neutral execution layer and a built-in indicator libr
 
 ### New btengine modules
 
-| Module        | What it adds                                                                                                       |
-| ------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `analytics`   | Risk analytics: VaR/CVaR, Monte Carlo simulation, volatility-regime detection, and factor/beta exposure           |
-| `optimize`    | Parameter optimization with parallel sweeps and walk-forward evaluation                                           |
-| `overfitting` | Overfitting diagnostics: deflated/probabilistic Sharpe, PBO via CSCV, and combinatorial purged cross-validation   |
+| Module        | What it adds                                                                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `analytics`   | Risk analytics: VaR/CVaR, Monte Carlo simulation, volatility-regime detection, and factor/beta exposure             |
+| `optimize`    | Parameter optimization with parallel sweeps and walk-forward evaluation                                             |
+| `overfitting` | Overfitting diagnostics: deflated/probabilistic Sharpe, PBO via CSCV, and combinatorial purged cross-validation     |
 | `friction`    | Pluggable execution realism: slippage, market impact, commissions, partial fills, latency, and per-bar swap/funding |
-| `catalog`     | Cached, Parquet-backed data catalog (falls back to CSV when `pyarrow` is absent)                                  |
-| `vectorized`  | Vectorized research fast-path that screens millions of bars per second for quick alpha hypothesis testing         |
-| `templates`   | Ready-made strategy templates (trend, mean-reversion, breakout)                                                    |
-| `timeframe`   | On-the-fly higher-timeframe (HTF) resampling                                                                       |
-| `experiment`  | Experiment/results store persisting parameters, metrics, and equity curves for reproducible runs                 |
+| `catalog`     | Cached, Parquet-backed data catalog (falls back to CSV when `pyarrow` is absent)                                    |
+| `vectorized`  | Vectorized research fast-path that screens millions of bars per second for quick alpha hypothesis testing           |
+| `templates`   | Ready-made strategy templates (trend, mean-reversion, breakout)                                                     |
+| `timeframe`   | On-the-fly higher-timeframe (HTF) resampling                                                                        |
+| `experiment`  | Experiment/results store persisting parameters, metrics, and equity curves for reproducible runs                    |
 
 ### Engine & core improvements
 
-| Area           | Change                                                                                                          |
-| -------------- | ------------------------------------------------------------------------------------------------------------- |
-| `btengine`     | Multi-strategy support over a shared portfolio, multi-timeframe feeds, walk-forward replay, intrabar OHLC fills |
-| `core/broker`  | New broker-neutral execution abstraction with a `PaperBroker` implementation                                   |
-| `core/indicators` | Built-in vectorized indicators: SMA, EMA, RSI, ATR, Bollinger Bands, MACD, and z-score                       |
+| Area              | Change                                                                                                          |
+| ----------------- | --------------------------------------------------------------------------------------------------------------- |
+| `btengine`        | Multi-strategy support over a shared portfolio, multi-timeframe feeds, walk-forward replay, intrabar OHLC fills |
+| `core/broker`     | New broker-neutral execution abstraction with a `PaperBroker` implementation                                    |
+| `core/indicators` | Built-in vectorized indicators: SMA, EMA, RSI, ATR, Bollinger Bands, MACD, and z-score                          |
 
 ### Tooling & docs
 
-| Area       | Change                                                                              |
-| ---------- | ----------------------------------------------------------------------------------- |
-| C++ docs   | New Doxygen documentation workflow with automatic GitHub Pages deployment           |
+| Area       | Change                                                                               |
+| ---------- | ------------------------------------------------------------------------------------ |
+| C++ docs   | New Doxygen documentation workflow with automatic GitHub Pages deployment            |
 | Benchmarks | Reproducible engine benchmark suite for tracking performance                         |
 | Tests      | Greatly expanded coverage across the new btengine modules and the broker abstraction |
 
@@ -462,7 +481,7 @@ git clone https://github.com/microsoft/vcpkg
 If you need a custom trading strategy, a proprietary risk model, advanced data pipelines, or a dedicated copy trading server setup, professional services are available.
 
 **Contact the Developer:**  
-📧 [bertin@bbs-trading.com](mailto:bertin@bbs-trading.com)
+📧 [bbsimyeli@gmail.com](mailto:bbsimyeli@gmail.com)
 
 ---
 

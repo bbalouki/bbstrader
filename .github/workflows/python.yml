@@ -24,7 +24,7 @@ jobs:
         uses: pypa/cibuildwheel@v4.4.0
         env:
           # 1. CONFIGURATION
-          CIBW_BUILD: "cp312-* cp313-*"
+          CIBW_BUILD: "cp312-* cp313-* cp314-*"
           # musllinux is skipped: required dependencies (financetoolkit's
           # scikit-learn, pyportfolioopt's cvxpy solver stack) do not publish
           # musllinux wheels, making a from-source build fragile in CI and of
